@@ -20,7 +20,7 @@ import { prisma } from './lib/prisma';
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,app://.').split(',');
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,app://.,https://haythamhamdan03.github.io').split(',');
 
 app.use(cors({
   origin: (origin, callback) => {

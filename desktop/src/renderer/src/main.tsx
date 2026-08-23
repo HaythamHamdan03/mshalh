@@ -14,8 +14,55 @@ const queryClient = new QueryClient({
   },
 });
 
+class ErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{
+          minHeight: '100vh', display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center', padding: '2rem',
+          fontFamily: 'monospace', direction: 'ltr', background: '#F7F1E6',
+        }}>
+          <h2 style={{ color: '#A33A2A', marginBottom: '1rem' }}>Application Error</h2>
+          <pre style={{
+            background: '#fff', border: '1px solid #E7D8BD', borderRadius: '8px',
+            padding: '1rem', maxWidth: '90vw', overflow: 'auto',
+            fontSize: '0.85rem', color: '#3B2615', whiteSpace: 'pre-wrap',
+          }}>
+            {this.state.error.message}
+            {'\n\n'}
+            {this.state.error.stack}
+          </pre>
+          <button
+            onClick={() => { localStorage.clear(); window.location.reload(); }}
+            style={{
+              marginTop: '1.5rem', padding: '0.75rem 1.5rem', background: '#D8A027',
+              color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer',
+              fontSize: '1rem',
+            }}
+          >
+            Clear Storage &amp; Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
+    <ErrorBoundary>
     <QueryClientProvider client={queryClient}>
       <App />
       <Toaster
@@ -33,5 +80,6 @@ ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
         }}
       />
     </QueryClientProvider>
+    </ErrorBoundary>
   </React.StrictMode>
 );
