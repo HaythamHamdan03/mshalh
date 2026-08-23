@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { useAuthStore } from '../stores/authStore';
 
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
@@ -20,7 +21,7 @@ api.interceptors.response.use(
     // Only force-logout on 401 when NOT already on login page —
     // prevents background refetch from interfering with re-login after logout
     if (error.response?.status === 401 && !window.location.hash.includes('/login')) {
-      localStorage.removeItem('auth_token');
+      useAuthStore.getState().logout();
       window.location.hash = '#/login';
     }
     return Promise.reject(error);
