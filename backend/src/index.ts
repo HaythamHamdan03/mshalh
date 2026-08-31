@@ -70,20 +70,9 @@ process.on('unhandledRejection', (reason) => {
   console.error('❌ [unhandledRejection] — الباك إند يستمر:', reason);
 });
 
-app.listen(PORT, async () => {
+app.listen(PORT, () => {
   console.log(`🚀 الخادم يعمل على المنفذ ${PORT}`);
-
-  if (process.env.WHATSAPP_PROVIDER === 'local') {
-    // Initialize one WhatsApp client per real branch (skip FCT = factory)
-    const branches = await prisma.branch.findMany({
-      where: { isActive: true, NOT: { code: 'FCT' } },
-    });
-    console.log(`📱 تهيئة واتساب لـ ${branches.length} فروع (بشكل متدرج كل 30 ثانية)...`);
-    for (let i = 0; i < branches.length; i++) {
-      const branch = branches[i];
-      setTimeout(() => initBranchClient(branch.code, branch.name), i * 30_000);
-    }
-  }
+  // WhatsApp is NOT started automatically — use POST /api/whatsapp/start-all to initialize
 });
 
 export default app;
