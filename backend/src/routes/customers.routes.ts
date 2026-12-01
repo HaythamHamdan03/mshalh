@@ -78,8 +78,13 @@ router.post('/', async (req: AuthRequest, res) => {
       res.status(400).json({ error: 'الاسم ورقم الجوال مطلوبان' }); return;
     }
 
-    const branchId = req.user?.role === 'BRANCH' ? req.user.branchId! : req.body.branchId;
-    if (!branchId) { res.status(400).json({ error: 'يجب تحديد الفرع' }); return; }
+    const branchId = req.user?.role === 'BRANCH' ? req.user.branchId : req.body.branchId;
+    if (!branchId) {
+      res.status(400).json({ error: req.user?.role === 'BRANCH' ? 'حسابك غير مرتبط بأي فرع، يرجى من المدير ربط المستخدم بفرع من لوحة الإدارة' : 'يجب تحديد الفرع' }); return;
+    }
+
+    const branch = await prisma.branch.findUnique({ where: { id: branchId } });
+    if (!branch) { res.status(400).json({ error: 'الفرع غير موجود، يرجى مراجعة المدير' }); return; }
 
     // Dedup: reuse existing customer if same mobile exists in this branch
     const existing = await prisma.customer.findFirst({
@@ -98,6 +103,7 @@ router.post('/', async (req: AuthRequest, res) => {
 
     res.status(201).json(customer);
   } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'خطأ في إنشاء العميل' });
   }
 });

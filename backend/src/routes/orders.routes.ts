@@ -118,7 +118,11 @@ router.post('/', async (req: AuthRequest, res) => {
     // Determine branchId
     let branchId: string;
     if (req.user?.role === 'BRANCH') {
-      branchId = req.user.branchId!;
+      if (!req.user.branchId) {
+        res.status(400).json({ error: 'حسابك غير مرتبط بأي فرع، يرجى من المدير ربط المستخدم بفرع من لوحة الإدارة' });
+        return;
+      }
+      branchId = req.user.branchId;
     } else if (req.body.branchId) {
       branchId = req.body.branchId;
     } else {

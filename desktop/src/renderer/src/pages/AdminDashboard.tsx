@@ -154,6 +154,21 @@ function UsersTab() {
     onError: (err: any) => toast.error(err?.response?.data?.error || 'حدث خطأ'),
   });
 
+  const changeBranchMutation = useMutation({
+    mutationFn: ({ id, branchId }: { id: string; branchId: string }) =>
+      usersApi.update(id, { branchId }),
+    onSuccess: () => { toast.success('تم تحديث فرع المستخدم'); qc.invalidateQueries({ queryKey: ['users'] }); },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'حدث خطأ'),
+  });
+
+  const handleCreate = () => {
+    if (form.role === 'BRANCH' && !form.branchId) {
+      toast.error('يجب اختيار الفرع لموظف الفرع');
+      return;
+    }
+    createMutation.mutate(form);
+  };
+
   const toggleActiveMutation = useMutation({
     mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
       usersApi.update(id, { isActive }),
@@ -209,7 +224,7 @@ function UsersTab() {
             </div>
           )}
           <div className="col-span-2 flex gap-3">
-            <button onClick={() => createMutation.mutate(form)} disabled={createMutation.isPending}
+            <button onClick={handleCreate} disabled={createMutation.isPending}
               className="btn-primary flex-1">
               {createMutation.isPending ? 'جاري الحفظ...' : 'حفظ المستخدم'}
             </button>
@@ -232,7 +247,18 @@ function UsersTab() {
                     u.role === 'FACTORY' ? 'bg-blue-50 text-blue-700' : 'bg-bg text-brown'
                   }`}>{roleLabel(u.role)}</span>
                 </td>
-                <td className="text-sm">{u.branch?.name || '—'}</td>
+                <td className="text-sm">
+                  {u.role === 'BRANCH' ? (
+                    <select value={u.branchId || ''} disabled={changeBranchMutation.isPending}
+                      onChange={e => e.target.value && changeBranchMutation.mutate({ id: u.id, branchId: e.target.value })}
+                      className={`select-field py-1 text-sm ${!u.branchId ? 'border-error text-error' : ''}`}>
+                      <option value="">⚠️ بدون فرع</option>
+                      {branches.map((b: any) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
+                      ))}
+                    </select>
+                  ) : (u.branch?.name || '—')}
+                </td>
                 <td>
                   <span className={`badge ${u.isActive ? 'bg-success/10 text-success' : 'bg-error/10 text-error'}`}>
                     {u.isActive ? 'نشط' : 'معطل'}

@@ -22,12 +22,22 @@ router.get('/', async (_req, res) => {
 // POST /api/branches
 router.post('/', requireRole('ADMIN'), async (req: AuthRequest, res) => {
   try {
-    const { name, code, address, phone } = req.body;
+    const { address, phone } = req.body;
+    const name = String(req.body.name ?? '').trim();
+    // Code is used inside order numbers (ARA-YYYYMMDD-CODE-0001): keep it clean
+    const code = String(req.body.code ?? '').trim().toUpperCase().replace(/\s+/g, '');
     if (!name || !code) { res.status(400).json({ error: 'الاسم والكود مطلوبان' }); return; }
+    if (!/^[A-Z0-9]+$/.test(code)) {
+      res.status(400).json({ error: 'كود الفرع يجب أن يحتوي على أحرف إنجليزية وأرقام فقط (مثال: BR05)' }); return;
+    }
+
+    const exists = await prisma.branch.findUnique({ where: { code } });
+    if (exists) { res.status(400).json({ error: 'كود الفرع مستخدم بالفعل' }); return; }
 
     const branch = await prisma.branch.create({ data: { name, code, address, phone } });
     res.status(201).json(branch);
   } catch (err) {
+    console.error(err);
     res.status(500).json({ error: 'خطأ في إنشاء الفرع' });
   }
 });

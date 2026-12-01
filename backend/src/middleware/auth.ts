@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import { prisma } from '../lib/prisma';
 
 export interface AuthRequest extends Request {
   user?: {
@@ -11,7 +12,7 @@ export interface AuthRequest extends Request {
   };
 }
 
-export const authenticate = (req: AuthRequest, res: Response, next: NextFunction): void => {
+export const authenticate = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   const authHeader = req.headers.authorization;
   const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null;
 
@@ -20,13 +21,39 @@ export const authenticate = (req: AuthRequest, res: Response, next: NextFunction
     return;
   }
 
+  let decoded: AuthRequest['user'];
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as AuthRequest['user'];
-    req.user = decoded;
-    next();
+    decoded = jwt.verify(token, process.env.JWT_SECRET as string) as AuthRequest['user'];
   } catch {
     res.status(401).json({ error: 'رمز المصادقة غير صالح أو منتهي الصلاحية' });
+    return;
   }
+
+  // Always load role/branch fresh from the DB so admin changes (assigning a branch,
+  // changing role, deactivating) apply immediately without logging out and in again.
+  try {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: decoded!.id },
+      include: { branch: { select: { code: true } } },
+    });
+    if (!dbUser || !dbUser.isActive) {
+      res.status(401).json({ error: 'الحساب غير موجود أو معطل' });
+      return;
+    }
+    req.user = {
+      id: dbUser.id,
+      username: dbUser.username,
+      role: dbUser.role,
+      branchId: dbUser.branchId,
+      branchCode: dbUser.branch?.code ?? null,
+    };
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'خطأ في الخادم' });
+    return;
+  }
+
+  next();
 };
 
 export const requireRole = (...roles: string[]) => {

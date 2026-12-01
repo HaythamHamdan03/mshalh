@@ -399,8 +399,8 @@ export default function NewOrderPage() {
             branchId: isFactory ? selectedBranchId : undefined,
           });
           customerId = res.data.id;
-        } catch {
-          toast.error(isUrdu ? 'گاہک بنانے میں خطا' : 'حدث خطأ في إنشاء العميل');
+        } catch (err: any) {
+          toast.error(err?.response?.data?.error || (isUrdu ? 'گاہک بنانے میں خطا' : 'حدث خطأ في إنشاء العميل'));
           return;
         }
       }

@@ -5,6 +5,16 @@ import { prisma } from '../lib/prisma';
 
 const router = Router();
 
+// Branch employees MUST be linked to an existing, active branch
+async function validateBranchForRole(role: string, branchId: string | null | undefined): Promise<string | null> {
+  if (role !== 'BRANCH') return null;
+  if (!branchId) return 'يجب اختيار الفرع لموظف الفرع';
+  const branch = await prisma.branch.findUnique({ where: { id: branchId } });
+  if (!branch) return 'الفرع المحدد غير موجود';
+  if (!branch.isActive) return 'الفرع المحدد معطل';
+  return null;
+}
+
 router.use(authenticate);
 
 // GET /api/users  — admin only
@@ -28,12 +38,17 @@ router.post('/', requireRole('ADMIN'), async (req: AuthRequest, res) => {
       res.status(400).json({ error: 'الاسم واسم المستخدم وكلمة المرور مطلوبة' }); return;
     }
 
-    const exists = await prisma.user.findUnique({ where: { username } });
+    const cleanUsername = String(username).trim();
+    const exists = await prisma.user.findUnique({ where: { username: cleanUsername } });
     if (exists) { res.status(400).json({ error: 'اسم المستخدم مستخدم بالفعل' }); return; }
+
+    const finalRole = role || 'BRANCH';
+    const branchError = await validateBranchForRole(finalRole, branchId);
+    if (branchError) { res.status(400).json({ error: branchError }); return; }
 
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await prisma.user.create({
-      data: { name, username, passwordHash, role: role || 'BRANCH', branchId: branchId || null },
+      data: { name, username: cleanUsername, passwordHash, role: finalRole, branchId: branchId || null },
       include: { branch: true },
     });
 
@@ -48,7 +63,24 @@ router.put('/:id', requireRole('ADMIN'), async (req: AuthRequest, res) => {
   try {
     const { name, role, branchId, isActive, password } = req.body;
 
-    const updateData: Record<string, unknown> = { name, role, branchId: branchId || null, isActive };
+    const current = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!current) { res.status(404).json({ error: 'المستخدم غير موجود' }); return; }
+
+    // Only touch fields that were actually sent (toggling isActive must NOT wipe the branch)
+    const updateData: Record<string, unknown> = {};
+    if (name !== undefined) updateData.name = name;
+    if (role !== undefined) updateData.role = role;
+    if (isActive !== undefined) updateData.isActive = isActive;
+    if (branchId !== undefined) updateData.branchId = branchId || null;
+
+    const finalRole = role ?? current.role;
+    const finalBranchId = branchId !== undefined ? (branchId || null) : current.branchId;
+    // Only enforce when role/branch is being changed, so old bad rows can still be (de)activated
+    if (role !== undefined || branchId !== undefined) {
+      const branchError = await validateBranchForRole(finalRole, finalBranchId);
+      if (branchError) { res.status(400).json({ error: branchError }); return; }
+    }
+
     if (password) {
       updateData.passwordHash = await bcrypt.hash(password, 12);
     }
