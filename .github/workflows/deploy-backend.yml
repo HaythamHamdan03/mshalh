@@ -1,0 +1,104 @@
+name: Deploy Backend (API server)
+
+# Runs automatically on every push to main that changes the backend.
+# Needs these repository secrets (Settings -> Secrets and variables -> Actions):
+#   SSH_HOST     server address, e.g. mshalh-api.duckdns.org
+#   SSH_USER     the Linux user you log in with (e.g. ubuntu)
+#   SSH_KEY      the PRIVATE ssh key you use to log in to the server
+#   APP_DIR      (optional) folder of the repo on the server, default: ~/mshalh
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Check backend compiles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install
+        working-directory: backend
+        run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+      - name: Prisma generate
+        working-directory: backend
+        run: npx prisma generate
+      - name: TypeScript build
+        working-directory: backend
+        run: npm run build
+
+  deploy:
+    name: Deploy to server
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy secrets
+        id: check
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+        run: |
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "::warning::Backend NOT deployed: add SSH_HOST, SSH_USER and SSH_KEY repository secrets to enable auto-deploy."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy over SSH
+        if: steps.check.outputs.ok == 'true'
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          APP_DIR: ${{ secrets.APP_DIR }}
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          envs: APP_DIR
+          command_timeout: 20m
+          script: |
+            set -e
+            # Load nvm / user PATH if node was installed that way
+            export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" || true
+            export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+            DIR="${APP_DIR:-$HOME/mshalh}"
+            echo ">> Repo folder: $DIR"
+            cd "$DIR"
+            git pull --ff-only origin main
+
+            cd backend
+            npm install --no-audit --no-fund
+            npx prisma generate
+            npx prisma migrate deploy
+            npm run build
+
+            echo ">> Restarting API"
+            if command -v pm2 >/dev/null 2>&1 && [ "$(pm2 jlist 2>/dev/null)" != "[]" ] && [ -n "$(pm2 jlist 2>/dev/null)" ]; then
+              pm2 restart all --update-env
+              pm2 save || true
+            elif systemctl list-units --type=service --all 2>/dev/null | grep -qiE 'mshalh|backend'; then
+              UNIT=$(systemctl list-units --type=service --all --no-legend | grep -iE 'mshalh|backend' | awk '{print $1}' | head -1)
+              sudo -n systemctl restart "$UNIT"
+            elif command -v docker >/dev/null 2>&1 && [ -n "$(docker ps -q 2>/dev/null)" ]; then
+              cd "$DIR"
+              (docker compose up -d --build || docker-compose up -d --build)
+            else
+              echo "::error::Could not find how the API runs (pm2 / systemd / docker)."
+              exit 1
+            fi
+            echo ">> Deployed"
