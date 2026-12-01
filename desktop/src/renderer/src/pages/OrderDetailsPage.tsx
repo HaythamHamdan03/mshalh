@@ -112,7 +112,9 @@ export default function OrderDetailsPage() {
           <button onClick={() => handlePrint('delivery')} className="btn-secondary btn-sm">
             <Printer size={16} /> سند تسليم
           </button>
-          {user?.role === 'ADMIN' && (
+          {(user?.role === 'ADMIN' ||
+            (user?.role === 'BRANCH' && order?.branchId === user?.branchId &&
+              ['DRAFT', 'RECEIVED_AT_BRANCH'].includes(order?.status))) && (
             <button
               onClick={handleDelete}
               disabled={deleteMutation.isPending}

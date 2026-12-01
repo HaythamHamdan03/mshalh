@@ -331,14 +331,30 @@ router.get('/:id/history', async (req: AuthRequest, res) => {
   }
 });
 
-// DELETE /api/orders/:id — admin only
+// Statuses in which a branch may still delete its own order (not yet sent to the factory)
+const BRANCH_DELETABLE_STATUSES = ['DRAFT', 'RECEIVED_AT_BRANCH'];
+
+// DELETE /api/orders/:id — admin: any order; branch: own orders not yet sent to the factory
 router.delete('/:id', async (req: AuthRequest, res) => {
-  if (req.user?.role !== 'ADMIN') {
-    res.status(403).json({ error: 'المسؤول فقط يمكنه حذف الطلبات' }); return;
+  if (req.user?.role !== 'ADMIN' && req.user?.role !== 'BRANCH') {
+    res.status(403).json({ error: 'غير مسموح لك بحذف الطلبات' }); return;
   }
   try {
     const order = await prisma.order.findUnique({ where: { id: req.params.id } });
     if (!order) { res.status(404).json({ error: 'الطلب غير موجود' }); return; }
+
+    if (req.user.role === 'BRANCH') {
+      if (order.branchId !== req.user.branchId) {
+        res.status(403).json({ error: 'لا يمكنك حذف طلب فرع آخر' }); return;
+      }
+      if (!BRANCH_DELETABLE_STATUSES.includes(order.status)) {
+        res.status(403).json({ error: 'لا يمكن حذف الطلب بعد إرساله للمصنع، يمكنك إلغاؤه أو التواصل مع المدير' }); return;
+      }
+    }
+
+    await prisma.notificationLog.deleteMany({ where: { orderId: req.params.id } });
+    await prisma.payment.deleteMany({ where: { orderId: req.params.id } });
+    await prisma.attachment.deleteMany({ where: { orderId: req.params.id } });
     await prisma.orderStatusHistory.deleteMany({ where: { orderId: req.params.id } });
     await prisma.orderItem.deleteMany({ where: { orderId: req.params.id } });
     await prisma.order.delete({ where: { id: req.params.id } });
