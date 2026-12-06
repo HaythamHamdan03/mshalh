@@ -158,5 +158,14 @@ jobs:
                 echo "::error::Built the code, but could not find how the API runs (pm2 / systemd / docker) to restart it."
                 exit 1
               fi
+              # Make sure the API actually came back up
+              PORT=$(grep -E '^PORT=' .env 2>/dev/null | cut -d= -f2 | tr -d '"\r ' || true)
+              if curl -fsS --retry 10 --retry-delay 2 --retry-connrefused "http://localhost:${PORT:-3001}/api/health"; then
+                echo; echo ">> Health check OK"
+              else
+                echo "::error::API did not answer the health check after restart. Recent logs:"
+                [ "$RUNNER" = "pm2" ] && pm2 logs --lines 40 --nostream || true
+                exit 1
+              fi
             fi
             echo ">> Deployed"
