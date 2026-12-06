@@ -76,29 +76,77 @@ jobs:
             export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" || true
             export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 
-            DIR="${APP_DIR:-$HOME/mshalh}"
-            echo ">> Repo folder: $DIR"
-            cd "$DIR"
-            git pull --ff-only origin main
+            # docker may need sudo if the user is not in the docker group
+            DOCKER=""
+            if command -v docker >/dev/null 2>&1; then
+              if docker ps >/dev/null 2>&1; then DOCKER="docker"
+              elif sudo -n docker ps >/dev/null 2>&1; then DOCKER="sudo -n docker"; fi
+            fi
 
-            cd backend
-            npm install --no-audit --no-fund
-            npx prisma generate
-            npx prisma migrate deploy
-            npm run build
-
-            echo ">> Restarting API"
-            if command -v pm2 >/dev/null 2>&1 && [ "$(pm2 jlist 2>/dev/null)" != "[]" ] && [ -n "$(pm2 jlist 2>/dev/null)" ]; then
-              pm2 restart all --update-env
-              pm2 save || true
+            # 1) How does the API run? (decides how to rebuild/restart)
+            RUNNER=""
+            if command -v pm2 >/dev/null 2>&1 && pm2 jlist 2>/dev/null | grep -q '"name"'; then
+              RUNNER="pm2"
             elif systemctl list-units --type=service --all 2>/dev/null | grep -qiE 'mshalh|backend'; then
-              UNIT=$(systemctl list-units --type=service --all --no-legend | grep -iE 'mshalh|backend' | awk '{print $1}' | head -1)
-              sudo -n systemctl restart "$UNIT"
-            elif command -v docker >/dev/null 2>&1 && [ -n "$(docker ps -q 2>/dev/null)" ]; then
-              cd "$DIR"
-              (docker compose up -d --build || docker-compose up -d --build)
-            else
-              echo "::error::Could not find how the API runs (pm2 / systemd / docker)."
+              RUNNER="systemd"
+            elif [ -n "$DOCKER" ] && [ -n "$($DOCKER ps -q)" ]; then
+              RUNNER="docker"
+            fi
+            echo ">> API runs with: ${RUNNER:-unknown}"
+
+            # 2) Where is the project? APP_DIR secret, else ask the running app, else search
+            DIR="${APP_DIR:-}"
+            if [ -z "$DIR" ] && [ "$RUNNER" = "docker" ]; then
+              DIR=$($DOCKER ps -q | xargs $DOCKER inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' 2>/dev/null | grep -v '^$' | head -1 || true)
+            fi
+            if [ -z "$DIR" ] && [ "$RUNNER" = "pm2" ]; then
+              DIR=$(pm2 jlist 2>/dev/null | grep -o '"pm_cwd":"[^"]*"' | head -1 | cut -d'"' -f4 || true)
+            fi
+            if [ -z "$DIR" ] || [ ! -d "$DIR/backend" ]; then
+              FOUND=$(find "$HOME" /opt /srv /var/www /root -maxdepth 4 -path '*/node_modules' -prune -o -type f -path '*/backend/prisma/schema.prisma' -print 2>/dev/null | head -1 || true)
+              if [ -n "$FOUND" ]; then DIR=$(dirname "$(dirname "$(dirname "$FOUND")")"); fi
+            fi
+            # pm2 cwd may be the backend folder itself
+            if [ -n "$DIR" ] && [ ! -d "$DIR/backend" ] && [ -d "$DIR/prisma" ]; then DIR=$(dirname "$DIR"); fi
+
+            if [ -z "$DIR" ] || [ ! -d "$DIR/backend" ]; then
+              echo "::error::Could not find the project folder on the server. Diagnostics:"
+              echo "--- home: $HOME"; ls -la "$HOME" || true
+              echo "--- pm2:"; pm2 list 2>/dev/null || echo "(no pm2)"
+              echo "--- docker:"; [ -n "$DOCKER" ] && $DOCKER ps --format '{{.Names}}  {{.Image}}  {{.Status}}' || echo "(no docker access)"
+              echo "--- services:"; systemctl list-units --type=service --no-legend 2>/dev/null | grep -iE 'node|api|mshalh|backend|caddy|nginx' || true
+              echo "--- listening:"; (ss -ltnp 2>/dev/null || true) | grep -E ':(80|443|3001|3000)\b' || true
               exit 1
+            fi
+            echo ">> Project folder: $DIR"
+            cd "$DIR"
+
+            if [ -d .git ]; then
+              git pull --ff-only origin main
+            else
+              echo "::error::$DIR is not a git clone, so it cannot be updated with git pull."
+              ls -la "$DIR"
+              exit 1
+            fi
+
+            echo ">> Rebuilding and restarting API"
+            if [ "$RUNNER" = "docker" ]; then
+              ($DOCKER compose up -d --build || sudo -n docker-compose up -d --build || docker-compose up -d --build)
+            else
+              cd backend
+              npm install --no-audit --no-fund
+              npx prisma generate
+              npx prisma migrate deploy
+              npm run build
+              if [ "$RUNNER" = "pm2" ]; then
+                pm2 restart all --update-env
+                pm2 save || true
+              elif [ "$RUNNER" = "systemd" ]; then
+                UNIT=$(systemctl list-units --type=service --all --no-legend | grep -iE 'mshalh|backend' | awk '{print $1}' | head -1)
+                sudo -n systemctl restart "$UNIT"
+              else
+                echo "::error::Built the code, but could not find how the API runs (pm2 / systemd / docker) to restart it."
+                exit 1
+              fi
             fi
             echo ">> Deployed"
