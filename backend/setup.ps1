@@ -189,12 +189,7 @@ $form.Add_Shown({
     # Done
     SetStep "Setup complete!" 100
     AddLog ""
-    AddLog "Login credentials:"
-    AddLog "  admin.mshalh   /  Admin@Mshalh#25"
-    AddLog "  naseem.mshalh  /  Naseem@Br#2025"
-    AddLog "  olaya.mshalh   /  Olaya@Br#2025"
-    AddLog "  mihaf.mshalh   /  Mihaf@Br#2025"
-    AddLog "  deera.mshalh   /  Deera@Br#2025"
+    AddLog "Login passwords for new accounts are shown in the seed output above."
 
     [System.Windows.Forms.MessageBox]::Show(
         "Setup complete!`n`nDouble-click 'Mshalh' on your Desktop to start the app.",

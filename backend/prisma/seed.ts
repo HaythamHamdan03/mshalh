@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 
 const prisma = new PrismaClient();
 
@@ -41,22 +42,34 @@ async function main() {
   const [br01, br02, br03, br04] = branches;
 
   // ── System users (admin + factory + one per branch) ──────────────────────
+  // Passwords are never stored in the code. Each user's password comes from an
+  // env var (e.g. SEED_PASSWORD_ADMIN) or is generated randomly, and is only set
+  // when the user is first created — existing users keep their current password.
   const USERS = [
-    { username: 'admin.mshalh',   password: 'Admin@Mshalh#25',  role: 'ADMIN',   name: 'مدير النظام',          branchId: null },
-    { username: 'masna3.mshalh',  password: 'Masna3@Mshalh#25', role: 'FACTORY', name: 'مشرف المصنع',          branchId: null },
-    { username: 'naseem.mshalh',  password: 'Naseem@Br#2025',   role: 'BRANCH',  name: 'موظف فرع النسيم',      branchId: br01.id },
-    { username: 'olaya.mshalh',   password: 'Olaya@Br#2025',    role: 'BRANCH',  name: 'موظف فرع العليا',      branchId: br02.id },
-    { username: 'mihaf.mshalh',   password: 'Mihaf@Br#2025',    role: 'BRANCH',  name: 'موظف فرع ميهاف',       branchId: br03.id },
-    { username: 'deera.mshalh',   password: 'Deera@Br#2025',    role: 'BRANCH',  name: 'موظف فرع الديرة',      branchId: br04.id },
+    { key: 'ADMIN',   username: 'admin.mshalh',  role: 'ADMIN',   name: 'مدير النظام',     branchId: null },
+    { key: 'FACTORY', username: 'masna3.mshalh', role: 'FACTORY', name: 'مشرف المصنع',     branchId: null },
+    { key: 'NASEEM',  username: 'naseem.mshalh', role: 'BRANCH',  name: 'موظف فرع النسيم', branchId: br01.id },
+    { key: 'OLAYA',   username: 'olaya.mshalh',  role: 'BRANCH',  name: 'موظف فرع العليا', branchId: br02.id },
+    { key: 'MIHAF',   username: 'mihaf.mshalh',  role: 'BRANCH',  name: 'موظف فرع ميهاف',  branchId: br03.id },
+    { key: 'DEERA',   username: 'deera.mshalh',  role: 'BRANCH',  name: 'موظف فرع الديرة', branchId: br04.id },
   ];
 
+  const created: { username: string; password: string }[] = [];
   for (const u of USERS) {
-    const passwordHash = await bcrypt.hash(u.password, 12);
-    await prisma.user.upsert({
-      where: { username: u.username },
-      update: { passwordHash, name: u.name, role: u.role, branchId: u.branchId },
-      create: { username: u.username, passwordHash, name: u.name, role: u.role, branchId: u.branchId },
+    const exists = await prisma.user.findUnique({ where: { username: u.username } });
+    if (exists) {
+      await prisma.user.update({
+        where: { username: u.username },
+        data: { name: u.name, role: u.role, branchId: u.branchId },
+      });
+      continue;
+    }
+    const password = process.env[`SEED_PASSWORD_${u.key}`] || randomBytes(9).toString('base64url');
+    const passwordHash = await bcrypt.hash(password, 12);
+    await prisma.user.create({
+      data: { username: u.username, passwordHash, name: u.name, role: u.role, branchId: u.branchId },
     });
+    created.push({ username: u.username, password });
   }
 
   console.log('تم إنشاء المستخدمين');
@@ -140,19 +153,12 @@ async function main() {
 
   console.log('تم إنشاء خيارات القوائم المنسدلة');
   console.log('\n✅ اكتملت عملية إدراج البيانات الأولية بنجاح');
-  console.log('\n📋 بيانات تسجيل الدخول:');
-  console.log('');
-  console.log('  المدير:');
-  console.log('    admin.mshalh  /  Admin@Mshalh#25');
-  console.log('');
-  console.log('  المصنع:');
-  console.log('    masna3.mshalh  /  Masna3@Mshalh#25');
-  console.log('');
-  console.log('  الفروع:');
-  console.log('    naseem.mshalh  /  Naseem@Br#2025   (النسيم)');
-  console.log('    olaya.mshalh   /  Olaya@Br#2025    (العليا)');
-  console.log('    mihaf.mshalh   /  Mihaf@Br#2025    (ميهاف)');
-  console.log('    deera.mshalh   /  Deera@Br#2025    (الديرة)');
+  if (created.length) {
+    console.log('\n📋 حسابات جديدة أُنشئت — احفظ كلمات المرور الآن، لن تظهر مرة أخرى:');
+    for (const c of created) console.log(`    ${c.username}  /  ${c.password}`);
+  } else {
+    console.log('\nجميع الحسابات موجودة مسبقاً — لم تتغير كلمات المرور.');
+  }
 }
 
 main()
