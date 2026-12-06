@@ -136,7 +136,17 @@ jobs:
               cd backend
               npm install --no-audit --no-fund
               npx prisma generate
-              npx prisma migrate deploy
+              # Back up the SQLite database before touching the schema (keep the last 10)
+              DB_FILE=$(ls prisma/*.db 2>/dev/null | head -1 || true)
+              if [ -n "$DB_FILE" ]; then
+                mkdir -p "$HOME/db-backups"
+                cp "$DB_FILE" "$HOME/db-backups/$(basename "$DB_FILE").$(date +%Y%m%d-%H%M%S)"
+                ls -1t "$HOME"/db-backups/* | tail -n +11 | xargs -r rm -f
+                echo ">> Database backed up to ~/db-backups"
+              fi
+              # The server DB was created with db push (no migration history), so keep using it.
+              # db push refuses changes that would lose data unless --accept-data-loss is given.
+              npx prisma db push --skip-generate
               npm run build
               if [ "$RUNNER" = "pm2" ]; then
                 pm2 restart all --update-env
